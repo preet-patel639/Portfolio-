@@ -12,8 +12,75 @@ on:
 
 permissions:
   contents: read
-  packages : write
+
 jobs:
+
+  # JOB 1 - Continuous Integration
+  validate:
+    name: Check Website Code
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check Required Files
+        run: |
+          test -f index.html
+          test -f styles.css
+          test -f script.js
+          test -f Dockerfile
+          echo "All required files found!"
+
+      - name: Check JavaScript Syntax
+        run: |
+          node --check script.js
+          echo "JavaScript syntax is valid!"
+
+  # JOB 2 - Docker Build and Test
+  docker-test:
+    name: Docker Build and Test
+    needs: validate
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker Image
+        run: |
+          docker build -t portfolio:test .
+
+      - name: Run Docker Container
+        run: |
+          docker run -d --name portfolio-test -p 8080:80 portfolio:test
+
+      - name: Test Website
+        run: |
+          for i in {1..15}; do
+            if curl --fail --silent http://localhost:8080/ -o /tmp/portfolio.html; then
+              break
+            fi
+            sleep 2
+          done
+
+          test -s /tmp/portfolio.html
+          echo "Docker website test successful!"
+
+      - name: Show Container Logs on Failure
+        if: failure()
+        run: docker logs portfolio-test || true
+
+      - name: Cleanup Container
+        if: always()
+        run: docker rm -f portfolio-test || true
+
+  # JOB 3 - Publish Docker Image to GHCR
   publish-image:
     name: Publish Docker Image to GHCR
     needs: docker-test
@@ -47,37 +114,10 @@ jobs:
             ghcr.io/preet-patel639/portfolio:latest
             ghcr.io/preet-patel639/portfolio:${{ github.sha }}
 
-  # JOB 1 - Continuous Integration
-  validate:
-    name: Check Website Code
-    runs-on: ubuntu-24.04
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Check Required Files
-        run: |
-          test -f index.html
-          test -f styles.css
-          test -f script.js
-          echo "All required files found!"
-
-      - name: Check JavaScript Syntax
-        run: |
-          node --check script.js
-          echo "JavaScript syntax is valid!"
-
-  # JOB 2 - Continuous Deployment
+  # JOB 4 - Continuous Deployment to GitHub Pages
   deploy:
     name: Deploy Portfolio
-    needs: validate
-
+    needs: [validate, docker-test, publish-image]
     if: github.event_name != 'pull_request'
 
     runs-on: ubuntu-24.04
